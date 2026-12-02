@@ -58,7 +58,16 @@ fn PanelPage() -> impl IntoView {
     });
 
     let menu_items = Signal::derive(move || {
-        vec![(I::Add, "Add DSP".to_string(), Callback::new(move |_| adding.set(true)))]
+        vec![
+            (I::Add, "Add DSP".to_string(), Callback::new(move |_| adding.set(true))),
+            (
+                I::Download,
+                "Desktop app".to_string(),
+                Callback::new(|_| {
+                    let _ = window().location().set_href("/download");
+                }),
+            ),
+        ]
     });
 
     let dsp_tabs = move || {

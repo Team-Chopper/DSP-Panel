@@ -1,10 +1,12 @@
 # Builds the release package on every push to main whose version in
 # Cargo.toml has no GitHub release yet: bump the version, push, done.
 #
-# Release v<version> gets two assets with fixed names, so the newest one is
+# Release v<version> gets these assets with fixed names, so the newest one is
 # always at .../releases/latest/download/<name>:
-#   dsp-panel-rs-linux-x64.tar.gz   server (static musl), web client, install scripts
-#   latest-x64.json                 {name, version, arch, file, folder, sha256, size, built, install}
+#   dsp-panel-rs-linux-x64.tar.gz              server (static musl), web client, desktop apps, install scripts
+#   latest-x64.json                            {name, version, arch, file, folder, sha256, size, built, install}
+#   dsp-panel-desktop-windows-x64-setup.exe    desktop app installer (Windows)
+#   dsp-panel-desktop-linux-x64.deb            desktop app package (Debian/Ubuntu)
 
 name: Release
 
@@ -21,10 +23,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  # Version check and the web client, which the server package and the desktop apps both carry.
+  web:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,44 +44,131 @@ jobs:
             echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # The server is built with cargo zigbuild like the local packages: zig compiles the C parts of ring for
-      # the x86-64 base instruction set. The runner's musl-gcc used BMI (andn), which older CPUs of the
-      # target VMs (Ivy Bridge) do not have: the server died with SIGILL at the TLS start.
-      - uses: mlugg/setup-zig@v2
-        if: steps.version.outputs.skip != 'true'
-        with:
-          version: 0.17.0
-
-      - uses: taiki-e/install-action@v2
-        if: steps.version.outputs.skip != 'true'
-        with:
-          tool: cargo-zigbuild@0.24.0
-
       - name: Toolchain
         if: steps.version.outputs.skip != 'true'
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q qemu-user
-          rustup target add x86_64-unknown-linux-musl wasm32-unknown-unknown   # toolchain from rust-toolchain.toml
+          rustup target add wasm32-unknown-unknown   # toolchain from rust-toolchain.toml
           curl -fsSL https://github.com/trunk-rs/trunk/releases/download/v0.22.0/trunk-x86_64-unknown-linux-gnu.tar.gz \
             | sudo tar -xz -C /usr/local/bin trunk
 
       - uses: Swatinem/rust-cache@v2
         if: steps.version.outputs.skip != 'true'
 
-      - name: Test
-        if: steps.version.outputs.skip != 'true'
-        run: cargo test --workspace --exclude dsp-web && cargo test -p dsp-web
-
       - name: Build
         if: steps.version.outputs.skip != 'true'
         run: |
           (cd crates/dsp-web && trunk build --release)
-          cargo zigbuild --release -p dsp-server --target x86_64-unknown-linux-musl
+          rm -f crates/dsp-web/dist/.trunk-lock
+
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.skip != 'true'
+        with:
+          name: web
+          path: crates/dsp-web/dist
+
+  # Desktop app (desktop/, Tauri): the single binary goes into the server package (download page of the
+  # panel), the installer into the release.
+  desktop:
+    needs: web
+    if: needs.web.outputs.skip != 'true'
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            bundle: nsis
+            binary: dsp-desktop.exe
+            name: dsp-panel-desktop-windows-x64.exe
+            package: nsis/*-setup.exe
+            package_name: dsp-panel-desktop-windows-x64-setup.exe
+          # The oldest supported Ubuntu: the binary needs this glibc or newer.
+          - os: ubuntu-22.04
+            bundle: deb
+            binary: dsp-desktop
+            name: dsp-panel-desktop-linux-x64
+            package: deb/*.deb
+            package_name: dsp-panel-desktop-linux-x64.deb
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: crates/dsp-web/dist
+
+      - name: System libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+
+      - name: Build
+        working-directory: desktop
+        run: |
+          sed -i '0,/^version = .*/s//version = "${{ needs.web.outputs.version }}"/' Cargo.toml
+          cargo test
+          npx --yes @tauri-apps/cli@2.13.0 build --bundles ${{ matrix.bundle }}
+          mkdir -p ../out
+          cp target/release/${{ matrix.binary }} ../out/${{ matrix.name }}
+          cp target/release/bundle/${{ matrix.package }} ../out/${{ matrix.package_name }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.bundle }}
+          path: out
+
+  release:
+    needs: [web, desktop]
+    if: needs.web.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: crates/dsp-web/dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: desktop-out
+          merge-multiple: true
+
+      # The server is built with cargo zigbuild like the local packages: zig compiles the C parts of ring for
+      # the x86-64 base instruction set. The runner's musl-gcc used BMI (andn), which older CPUs of the
+      # target VMs (Ivy Bridge) do not have: the server died with SIGILL at the TLS start.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.24.0
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-user
+          rustup target add x86_64-unknown-linux-musl   # toolchain from rust-toolchain.toml
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --workspace --exclude dsp-web && cargo test -p dsp-web
+
+      - name: Build
+        run: cargo zigbuild --release -p dsp-server --target x86_64-unknown-linux-musl
 
       # Start the server with TLS on an emulated Ivy Bridge CPU (no BMI, AVX2, FMA) and make one HTTPS request:
       # an instruction the oldest VM cannot run stops the release here instead of on the VM.
       - name: Check on an old CPU
-        if: steps.version.outputs.skip != 'true'
         run: |
           dir=$(mktemp -d)
           mkdir -p "$dir/data"
@@ -106,15 +199,15 @@ jobs:
           $ok || { echo "::error::The server does not run on an Ivy Bridge CPU"; exit 1; }
 
       - name: Package
-        if: steps.version.outputs.skip != 'true'
         run: |
-          version=${{ steps.version.outputs.version }}
+          version=${{ needs.web.outputs.version }}
           name=dsp-panel-rs-$version-linux-x64
           file=dsp-panel-rs-linux-x64.tar.gz
-          mkdir -p "dist/$name"
+          mkdir -p "dist/$name/desktop"
           install -m 755 target/x86_64-unknown-linux-musl/release/dsp-server "dist/$name/dsp-server"
           cp -r crates/dsp-web/dist "dist/$name/web"
-          rm -f "dist/$name/web/.trunk-lock"
+          install -m 644 desktop-out/dsp-panel-desktop-windows-x64.exe desktop-out/dsp-panel-desktop-linux-x64 \
+            "dist/$name/desktop/"
           cp deploy/install.sh deploy/uninstall.sh deploy/dsp-panel-rs.service deploy/config.example.yaml "dist/$name/"
           tar -C dist -czf "dist/$file" "$name"
           cat > dist/latest-x64.json <<EOF
@@ -133,8 +226,8 @@ jobs:
           cat dist/latest-x64.json
 
       - name: Publish
-        if: steps.version.outputs.skip != 'true'
         run: |
-          version=${{ steps.version.outputs.version }}
+          version=${{ needs.web.outputs.version }}
           gh release create "v$version" dist/dsp-panel-rs-linux-x64.tar.gz dist/latest-x64.json \
+            desktop-out/dsp-panel-desktop-windows-x64-setup.exe desktop-out/dsp-panel-desktop-linux-x64.deb \
             --target "$GITHUB_SHA" --title "DSP Panel $version" --generate-notes --latest

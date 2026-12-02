@@ -5,6 +5,7 @@
 //! GET  /ws           WebSocket (see hub.rs)
 //! GET  /limit        limit light page, only when switched on (light.rs)
 //! GET  /limit/events {on, ready} as server-sent events
+//! GET  /download     desktop app downloads (download.rs)
 //! GET  /*            web client (static files)
 //! ```
 //!
@@ -27,6 +28,7 @@ use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 
 use crate::config::ServerConfig;
+use crate::download;
 use crate::hub::{HubCommand, MAX_MESSAGE_LENGTH};
 use crate::light::{self, LightSnapshot};
 use crate::log;
@@ -54,7 +56,11 @@ impl AppState {
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
-    let files = Router::new().fallback_service(static_files(&state.config)).layer(CompressionLayer::new());
+    let files = Router::new()
+        .route("/download", get(download::page))
+        .route("/download/{file}", get(download::file))
+        .fallback_service(static_files(&state.config))
+        .layer(CompressionLayer::new());
     // The limit light stream must not go through the compression layer.
     Router::new()
         .route("/ws", get(web_socket))

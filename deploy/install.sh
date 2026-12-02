@@ -58,6 +58,12 @@ cp -r "$SRC/web" "$PREFIX/web.new"
 chmod -R u=rwX,go=rX "$PREFIX/web.new"
 rm -rf "$PREFIX/web"
 mv "$PREFIX/web.new" "$PREFIX/web"
+# Desktop apps for the download page of the panel (only in release packages)
+rm -rf "$PREFIX/desktop"
+if [[ -d "$SRC/desktop" ]]; then
+  cp -r "$SRC/desktop" "$PREFIX/desktop"
+  chmod -R u=rwX,go=rX "$PREFIX/desktop"
+fi
 
 # Earlier versions had a login and installed a helper to set its password
 rm -f /usr/local/sbin/$NAME-passwd

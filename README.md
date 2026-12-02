@@ -95,6 +95,25 @@ Running it again updates the panel and keeps configuration and data; `sudo bash 
   detail}]}` with state `ok`, `warn` or `offline` and the active preset as detail.
 - The microphone (RTA, Auto-EQ) only works on HTTPS or `localhost` – keep TLS on.
 
+## Desktop app
+
+One app for Windows and Linux laptops ([desktop](desktop), Tauri). When it starts, it asks:
+
+- **Standalone** – the panel server runs inside the app and talks to the DSPs itself, no server needed (e.g. on
+  the road). DSP list and presets stay in the app's data folder; only this computer can open the panel.
+- **Server** – the window shows a DSP Panel server (`https://host:8444`, or `http://` for a server without TLS).
+  The self-signed certificate is accepted without a warning.
+
+Either way the window loads the panel from `http://127.0.0.1`, so the microphone works for the RTA.
+
+- **From the panel:** menu → *Desktop app* (`/download`) offers the app as a single file (Windows x64, Linux x64)
+  with the address of that server written in: it opens with this server filled in. The release package carries
+  both files; `install.sh` puts them next to the web client.
+- **To install:** the release has `dsp-panel-desktop-windows-x64-setup.exe` (installs for the current user) and
+  `dsp-panel-desktop-linux-x64.deb`. The Linux app needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`).
+- The app is not signed: Windows SmartScreen warns on the first start (More info → Run anyway).
+- Only one app may run standalone at a time (port 18444): a DSP accepts probably only one connection.
+
 ## Data
 
 All data lives in the data directory as JSON/YAML files:
@@ -124,6 +143,16 @@ cargo run -p dsp-server -- serve --no-tls --port 8090 --data-dir <dir> --web-roo
 
 Open http://localhost:8090 and add the simulated DSPs (127.0.0.1, ports 19761–19763).
 
+The desktop app is a workspace of its own (so the panel builds without Tauri) and embeds the web client: build
+`crates/dsp-web` with trunk first. On Linux it needs `libwebkit2gtk-4.1-dev`.
+
+```powershell
+cd desktop
+$env:CARGO_TARGET_DIR = "$env:LOCALAPPDATA\cargo-target\dsp-desktop"
+cargo test; cargo run                                               # debug build
+npx @tauri-apps/cli@2.13.0 build --bundles nsis                     # single exe + installer (deb on Linux)
+```
+
 `crates/dsp-core/tests/parity.rs` checks the Rust core byte for byte against reference data written by the old
 Dart core. The data is frozen: the Dart version and its generator were removed (git history up to tag
 v1.0.0-alpha.6).
@@ -132,7 +161,9 @@ v1.0.0-alpha.6).
 
 GitHub builds the releases ([.github/workflows/release.yml](.github/workflows/release.yml)): bump `version` in
 [Cargo.toml](Cargo.toml) and push to `main`. If there is no release `v<version>` yet, the workflow runs the tests,
-builds the package on Linux and publishes the release with `dsp-panel-rs-linux-x64.tar.gz` and `latest-x64.json`.
+builds the package on Linux and publishes the release with `dsp-panel-rs-linux-x64.tar.gz` and `latest-x64.json`,
+plus the desktop app (built on Windows and Ubuntu 22.04; the single files go into the package, the installers
+into the release).
 Pushes without a new version build nothing. The server is built with `cargo zigbuild` (x86-64 base instruction set,
 so it also runs on older server CPUs), and before publishing the workflow starts it with TLS on an emulated Ivy
 Bridge CPU and makes one HTTPS request.
@@ -148,6 +179,7 @@ A package for testing can still be built locally with `.\tool\build_dist.ps1` (n
 | [crates/dsp-server](crates/dsp-server) | the server: DSP sessions, HTTP(S), WebSocket, presets, live safety |
 | [crates/dsp-web](crates/dsp-web) | the web client (Leptos, WebAssembly) |
 | [crates/fake-dsp](crates/fake-dsp) | simulated DSPs for development and tests |
+| [desktop](desktop) | the desktop app (Tauri): standalone panel or window onto a server |
 | [deploy](deploy) | install scripts, systemd unit, example configuration |
 | [tool](tool) | local package script |
 | [PROTOCOL-RE.md](PROTOCOL-RE.md), [ORIGINAL-SOFTWARE.md](ORIGINAL-SOFTWARE.md) | the protocol and how the original editor uses it |

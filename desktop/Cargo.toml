@@ -1,0 +1,33 @@
+# Desktop app (Tauri): its own workspace, so the panel workspace builds and
+# tests without Tauri and its system libraries. Needs the web client built
+# first (crates/dsp-web/dist, see build.rs).
+
+[workspace]
+
+[package]
+name = "dsp-desktop"
+description = "DSP Panel desktop app: standalone panel or window onto a DSP Panel server"
+# Set from ../Cargo.toml by the release build.
+version = "1.0.0-alpha.8"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dsp-server = { path = "../crates/dsp-server" }
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt", "net", "time", "io-util"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

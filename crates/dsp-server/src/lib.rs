@@ -3,6 +3,7 @@
 //! server (git history up to v1.0.0-alpha.6), with the same API, files and behaviour.
 
 pub mod config;
+pub mod download;
 pub mod http;
 pub mod hub;
 pub mod light;
